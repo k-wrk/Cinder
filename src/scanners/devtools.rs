@@ -129,17 +129,102 @@ pub fn scan_dev_tools() -> Vec<DevItem> {
         ("app_updaters", "Residual Application Updaters Cache", home.join("Library/Caches/antigravity-updater"), "TRASH", None),
         ("composer", "Composer Cache (PHP)", home.join("Library/Caches/composer"), if super::has_binary("composer") { "CLI: composer" } else { "TRASH" }, if super::has_binary("composer") { Some(clean_composer) } else { None }),
         ("brew", "Homebrew Downloads & Orphan Packages", home.join("Library/Caches/Homebrew"), "CLI: brew", Some(clean_brew)),
+        ("claude_cli_cache", "Claude CLI Worktrees & Node Cache", home.join("Library/Caches/claude-cli-nodejs"), "TRASH", None),
+        ("claude_desktop_updater", "Claude Desktop Updater (ShipIt)", home.join("Library/Caches/com.anthropic.claudefordesktop.ShipIt"), "TRASH", None),
+        ("claude_desktop_caches", "Claude Desktop Electron & GPU Caches", home.join("Library/Application Support/Claude/Cache"), "SAFE CLEAN", Some(super::claude::clean_claude_desktop_caches)),
+        ("claude_code_obsolete", "Claude Code Obsolete Binaries", home.join("Library/Application Support/Claude/claude-code"), "SAFE CLEAN", Some(super::claude::clean_claude_code_obsolete)),
+        ("claude_tool_results", "Claude MCP Tool Results & Screenshots", home.join(".claude/projects"), "SAFE CLEAN", Some(super::claude::clean_claude_tool_results)),
+        ("nerd_fonts", "Nerd Fonts Redundant Family Files", home.join("Library/Fonts"), "TRASH", Some(super::claude::clean_nerd_fonts)),
+        ("all_rust_targets", "All Rust Projects Build Artifacts (target)", home.clone(), "SAFE CLEAN", Some(super::projects::clean_all_rust_targets)),
+        ("all_node_modules", "All Node.js Dependencies (node_modules)", home.clone(), "SAFE CLEAN", Some(super::projects::clean_all_node_modules)),
+        ("all_python_venvs", "All Python Virtualenvs (.venv / venv)", home.clone(), "SAFE CLEAN", Some(super::projects::clean_all_python_venvs)),
+        ("all_php_vendors", "All PHP Composer Dependencies (vendor)", home.clone(), "SAFE CLEAN", Some(super::projects::clean_all_php_vendors)),
+        ("all_build_dist", "All Frontend/App Bundles (build / dist / .next)", home.clone(), "SAFE CLEAN", Some(super::projects::clean_all_build_dist)),
     ];
+
+    // Pre-calculate project artifacts once if needed
+    let project_artifacts = super::projects::scan_project_artifacts();
 
     for (id, name, path, action_type, custom_clean) in dev_paths {
         let mut size: u64 = 0;
-        if id == "brew" {
+        if id == "all_rust_targets" {
+            size = project_artifacts.iter().filter(|a| a.kind == "rust_target").map(|a| a.size).sum();
+        } else if id == "all_node_modules" {
+            size = project_artifacts.iter().filter(|a| a.kind == "node_modules").map(|a| a.size).sum();
+        } else if id == "all_python_venvs" {
+            size = project_artifacts.iter().filter(|a| a.kind == "python_venv").map(|a| a.size).sum();
+        } else if id == "all_php_vendors" {
+            size = project_artifacts.iter().filter(|a| a.kind == "php_vendor").map(|a| a.size).sum();
+        } else if id == "all_build_dist" {
+            size = project_artifacts.iter().filter(|a| a.kind == "build_dist").map(|a| a.size).sum();
+        } else if id == "brew" {
             if super::has_binary("brew") {
                 if path.exists() {
                     size = dir_size(&path);
                 }
                 if size == 0 {
                     size = 500 * 1024 * 1024;
+                }
+            }
+        } else if id == "claude_code_obsolete" {
+            if path.is_dir() {
+                if let Ok(entries) = std::fs::read_dir(&path) {
+                    let mut version_dirs: Vec<(String, PathBuf)> = Vec::new();
+                    for entry in entries.filter_map(|e| e.ok()) {
+                        let p = entry.path();
+                        if p.is_dir() {
+                            let n = entry.file_name().to_string_lossy().to_string();
+                            version_dirs.push((n, p));
+                        }
+                    }
+                    version_dirs.sort_by(|a, b| a.0.cmp(&b.0));
+                    if version_dirs.len() > 1 {
+                        for (_, p) in &version_dirs[..version_dirs.len() - 1] {
+                            size += dir_size(p);
+                        }
+                    }
+                }
+            }
+        } else if id == "claude_desktop_caches" {
+            let app_support_claude = home.join("Library/Application Support/Claude");
+            for subdir in &["Cache", "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache", "GPUPersistentCache"] {
+                let p = app_support_claude.join(subdir);
+                if p.exists() {
+                    size += dir_size(&p);
+                }
+            }
+        } else if id == "claude_tool_results" {
+            if path.is_dir() {
+                if let Ok(entries) = std::fs::read_dir(&path) {
+                    for entry in entries.filter_map(|e| e.ok()) {
+                        let project_path = entry.path();
+                        if project_path.is_dir() {
+                            if let Ok(sub_entries) = std::fs::read_dir(&project_path) {
+                                for sub in sub_entries.filter_map(|e| e.ok()) {
+                                    let tr = sub.path().join("tool-results");
+                                    if tr.is_dir() {
+                                        size += dir_size(&tr);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if id == "nerd_fonts" {
+            if path.is_dir() {
+                if let Ok(entries) = std::fs::read_dir(&path) {
+                    for entry in entries.filter_map(|e| e.ok()) {
+                        let p = entry.path();
+                        if p.is_file() {
+                            let n = entry.file_name().to_string_lossy().to_string().to_lowercase();
+                            if n.contains("nerdfont") || n.contains("nerd font") {
+                                if let Ok(meta) = p.metadata() {
+                                    size += meta.len();
+                                }
+                            }
+                        }
+                    }
                 }
             }
         } else if path.exists() {

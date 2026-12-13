@@ -1,7 +1,7 @@
 [project]
 name = "cinder"
-version = "1.5.2"
-description = "Interactive Terminal Utility for macOS Disk Cleanup"
+version = "2.0.0"
+description = "Native macOS Disk Cleanup Desktop Utility built in Rust"
 license = "PolyForm-Noncommercial-1.0.0"
 homepage = "https://github.com/k-wrk/Cinder"
 

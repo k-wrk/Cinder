@@ -1,7 +1,4 @@
-# Binários gerados
-/mac-limpo
-
-# Arquivos do sistema macOS
+# macOS system files
 .DS_Store
 .AppleDouble
 .LSOverride
@@ -12,14 +9,12 @@
 .VolumeIcon.icns
 .com.apple.timemachine.donotpresent
 
-# Arquivos temporários e compilações Go
-*.out
-*.test
-*.prof
-/vendor/
-/cinder
-
 # Rust
 /target/
 **/target/
 Cargo.lock
+
+# Release bundles
+/dist/
+*.dmg
+*.app

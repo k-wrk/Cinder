@@ -1,0 +1,74 @@
+name: Release macOS
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-macos:
+    name: Build Universal macOS DMG & Publish Release
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (Apple Silicon + Intel targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run test suite
+        run: cargo test
+
+      - name: Build Apple Silicon (aarch64) binary
+        run: cargo build --release --target aarch64-apple-darwin
+
+      - name: Build Intel (x86_64) binary
+        run: cargo build --release --target x86_64-apple-darwin
+
+      - name: Create Universal macOS binary (lipo)
+        run: |
+          mkdir -p target/universal/release
+          lipo -create \
+            target/aarch64-apple-darwin/release/cinder \
+            target/x86_64-apple-darwin/release/cinder \
+            -output target/universal/release/cinder
+          chmod +x target/universal/release/cinder
+          lipo -info target/universal/release/cinder
+
+      - name: Package Cinder.app and .dmg installer
+        env:
+          CINDER_BIN: ${{ github.workspace }}/target/universal/release/cinder
+        run: ./scripts/bundle-macos.sh
+
+      - name: Generate SHA-256 checksum
+        run: |
+          cd dist
+          shasum -a 256 Cinder-*-macOS.dmg > checksums.sha256
+          cat checksums.sha256
+
+      - name: Upload DMG artifact (for workflow_dispatch runs)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cinder-macos-dmg
+          path: |
+            dist/Cinder-*-macOS.dmg
+            dist/checksums.sha256
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/Cinder-*-macOS.dmg
+            dist/checksums.sha256

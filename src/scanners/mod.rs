@@ -28,16 +28,20 @@ pub fn has_binary(bin_name: &str) -> bool {
     false
 }
 
+pub mod aimodels;
 pub mod apps;
 pub mod appsupport;
 pub mod browsers;
+pub mod claude;
 pub mod containers;
 pub mod devtools;
 pub mod docker;
 pub mod documents;
 pub mod fonts;
+pub mod general;
 pub mod huggingface;
 pub mod ollama;
+pub mod projects;
 
 /// Recursively calculates directory size (considering sparse files via allocated blocks)
 pub fn dir_size<P: AsRef<Path>>(path: P) -> u64 {
@@ -75,8 +79,9 @@ pub fn format_size(bytes: u64) -> String {
     format!("{:.2} {}", val, units[idx])
 }
 
-/// Helper function to move a file or directory to macOS Trash using trash crate,
-/// with fallback to moving into ~/.Trash.
+/// Helper function to move a file or directory to macOS Trash natively via
+/// `NSFileManager` (silent, in-process — never triggers Finder error popups),
+/// with fallback to renaming into `~/.Trash`.
 pub fn move_to_trash<P: AsRef<Path>>(path: P, dry_run: bool) -> std::io::Result<()> {
     let p = path.as_ref();
     if !p.exists() {
@@ -86,26 +91,41 @@ pub fn move_to_trash<P: AsRef<Path>>(path: P, dry_run: bool) -> std::io::Result<
         // In dry-run mode, simulate success without touching the filesystem
         return Ok(());
     }
-    if let Err(trash_err) = trash::delete(p) {
-        // Fallback: move into ~/.Trash
+
+    let trash_result = {
+        #[cfg(target_os = "macos")]
+        {
+            use trash::macos::{DeleteMethod, TrashContextExtMacos};
+            let mut ctx = trash::TrashContext::new();
+            ctx.set_delete_method(DeleteMethod::NsFileManager);
+            ctx.delete(p)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            trash::delete(p)
+        }
+    };
+
+    if let Err(trash_err) = trash_result {
+        // Fallback: move into ~/.Trash with unique name if needed
         if let Some(home) = dirs::home_dir() {
             let trash_dir = home.join(".Trash");
             if let Some(file_name) = p.file_name() {
-                let dest = trash_dir.join(file_name);
+                let mut dest = trash_dir.join(file_name);
                 if dest.exists() {
-                    let _ = if dest.is_dir() {
-                        fs::remove_dir_all(&dest)
-                    } else {
-                        fs::remove_file(&dest)
-                    };
+                    let ts = chrono::Utc::now().timestamp_millis();
+                    dest = trash_dir.join(format!("{}-{}", file_name.to_string_lossy(), ts));
                 }
-                fs::rename(p, dest)?;
-                return Ok(());
+                if fs::rename(p, &dest).is_ok() {
+                    return Ok(());
+                }
             }
         }
-        return Err(std::io::Error::other(
-            format!("Failed to trash item: {}", trash_err),
-        ));
+        return Err(std::io::Error::other(format!(
+            "Failed to move to Trash ({}): {}",
+            p.display(),
+            trash_err
+        )));
     }
     Ok(())
 }

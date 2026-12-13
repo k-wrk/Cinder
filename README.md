@@ -78,8 +78,10 @@ Each release ships a **Universal macOS installer** (runs natively on both Apple 
 
 ```bash
 brew tap k-wrk/tap
-brew install k-wrk/tap/cinder
+brew install --formula k-wrk/tap/cinder
 ```
+
+> **Note:** Always use the qualified `k-wrk/tap/cinder` name (not `brew install cinder`), as Homebrew's official cask registry has an unrelated disabled `cinder` C++ library.
 
 ### 3. Build from Source (Cargo)
 
